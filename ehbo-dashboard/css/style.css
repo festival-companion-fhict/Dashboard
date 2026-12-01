@@ -92,7 +92,7 @@ h1 { margin-top: 5px; font: 800 29px/1.2 'Manrope'; letter-spacing: -.025em; col
 .incident-stripe { position: absolute; inset: 0 auto 0 0; width: 5px; }
 .incident-stripe.type-medical { background: #df454a; }
 .incident-stripe.type-security { background: #e88636; }
-.incident-stripe.type-toilet, .incident-stripe.type-afval, .incident-stripe.type-kapot, .incident-stripe.type-overig { background: #4f8ecf; }
+.incident-stripe.type-toilet, .incident-stripe.type-afval, .incident-stripe.type-kapot, .incident-stripe.type-lekkage, .incident-stripe.type-verloren, .incident-stripe.type-overig { background: #4f8ecf; }
 .incident-main { min-width: 0; }
 .incident-tags { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
 .type-badge { width: max-content; display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; padding: 4px 7px; font-size: 9px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
@@ -102,6 +102,8 @@ h1 { margin-top: 5px; font: 800 29px/1.2 'Manrope'; letter-spacing: -.025em; col
 .type-toilet { color: #226db8; background: #e8f2fc; }
 .type-afval { color: #31816d; background: #e9f6f2; }
 .type-kapot { color: #657085; background: #edf0f4; }
+.type-lekkage { color: #12809a; background: #e6f6fa; }
+.type-verloren { color: #7651b8; background: #f1ecfa; }
 .type-overig { color: #596b86; background: #edf1f6; }
 .new-label { font-size: 8px; padding: 3px 6px; background: #e4464b; color: white; border-radius: 3px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
 .incident-title { display: block; color: #202d44; font: 700 13px/1.4 'Manrope'; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -193,7 +195,7 @@ h1 { margin-top: 5px; font: 800 29px/1.2 'Manrope'; letter-spacing: -.025em; col
 .map-pin { position: absolute; transform: translate(-50%, -100%) rotate(-45deg); z-index: 9; width: 36px; height: 36px; display: grid; place-items: center; border: 4px solid white; border-radius: 50% 50% 50% 0; box-shadow: 0 5px 12px #1d2c3c45; color: white; transition: .2s; }
 .map-pin svg { rotate: 45deg; }
 .map-pin:hover { scale: 1.12; }
-.map-pin.type-medical { background: #d94147; }.map-pin.type-security { background: #df7d2e; }.map-pin.type-toilet, .map-pin.type-afval, .map-pin.type-kapot, .map-pin.type-overig { background: #3f83c6; }
+.map-pin.type-medical { background: #d94147; }.map-pin.type-security { background: #df7d2e; }.map-pin.type-toilet, .map-pin.type-afval, .map-pin.type-kapot, .map-pin.type-lekkage, .map-pin.type-verloren, .map-pin.type-overig { background: #3f83c6; }
 .pin-focus { left: 62%; top: 38%; width: 42px; height: 42px; animation: pinpulse 1.5s infinite; }
 @keyframes pinpulse { 50% { box-shadow: 0 6px 16px #1d2c3c45, 0 0 0 10px #de454722; } }
 .map-controls { position: absolute; right: 16px; bottom: 18px; z-index: 10; display: grid; border-radius: 6px; overflow: hidden; box-shadow: 0 3px 10px #21313d28; }

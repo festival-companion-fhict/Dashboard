@@ -10,10 +10,15 @@ const TYPES = {
   TOILET: { label: 'Toilet', className: 'type-toilet' },
   AFVAL: { label: 'Afval', className: 'type-afval' },
   KAPOT: { label: 'Kapot', className: 'type-kapot' },
+  LEKKAGE: { label: 'Lekkage', className: 'type-lekkage' },
+  VERLOREN: { label: 'Verloren', className: 'type-verloren' },
   OVERIG: { label: 'Overig', className: 'type-overig' },
 };
 const STATUS_LABEL = { OPEN: 'Open', IN_BEHANDELING: 'In behandeling', AFGEHANDELD: 'Afgehandeld' };
 const EMERGENCY_TYPES = ['MEDICAL', 'SECURITY'];
+const TIME_ZONE = 'Europe/Amsterdam';
+const AUTH_ERROR = 'Geen toegang tot de API (controleer de key)';
+const SYNC_ERROR = 'Verbinding verbroken';
 const NEW_THRESHOLD_MIN = 5;
 const REFRESH_MS = 10000;
 
@@ -30,7 +35,7 @@ const state = {
   typeFilter: 'ALLE',
   crowd: false,
   lastSync: null,
-  syncError: false,
+  syncError: null, // null of de foutmelding die in de sync-indicator staat
   display: load('ehbo.display', DEFAULT_DISPLAY),
   settings: load('ehbo.settings', DEFAULT_SETTINGS),
 };
@@ -62,34 +67,52 @@ function relativeTime(iso) {
   const hours = Math.floor(min / 60);
   return `${hours} uur geleden`;
 }
+// Tijden komen als UTC binnen en worden altijd in Nederlandse tijd getoond.
 function clock(date) {
-  return new Date(date).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+  return new Date(date).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: TIME_ZONE });
+}
+function dayKey(date) {
+  return new Date(date).toLocaleDateString('nl-NL', { timeZone: TIME_ZONE });
 }
 function fullDate(iso) {
   const d = new Date(iso);
-  const today = new Date().toDateString() === d.toDateString();
-  return `${today ? 'Vandaag' : d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}, ${clock(d)}`;
+  const today = dayKey(new Date()) === dayKey(d);
+  return `${today ? 'Vandaag' : d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', timeZone: TIME_ZONE })}, ${clock(d)}`;
 }
 function isNew(incident) {
-  return incident.status === 'OPEN' && minutesSince(incident.aangemaakt_op) < NEW_THRESHOLD_MIN;
+  return incident.status === 'OPEN' && minutesSince(incident.tijd) < NEW_THRESHOLD_MIN;
 }
 function hasLocation(incident) {
   return incident.lat != null && incident.lon != null;
+}
+// Onbekende types tonen als "Overig", zodat de lijst nooit crasht.
+function typeInfo(type) {
+  return TYPES[type] || TYPES.OVERIG;
+}
+function descriptionText(incident) {
+  return incident.beschrijving || 'Geen beschrijving';
+}
+function locationText(incident) {
+  if (incident.zone) return `Zone ${incident.zone}`;
+  if (hasLocation(incident)) return `${Number(incident.lat).toFixed(4)}, ${Number(incident.lon).toFixed(4)}`;
+  return 'Geen locatie gedeeld';
 }
 function openCount() {
   return state.incidents.filter((i) => i.status === 'OPEN').length;
 }
 function sortNewestFirst(list) {
-  return [...list].sort((a, b) => new Date(b.aangemaakt_op) - new Date(a.aangemaakt_op));
+  return [...list].sort((a, b) => new Date(b.tijd) - new Date(a.tijd));
 }
 
 /* ---------- Kleine componenten ---------- */
 
 const typeBadge = (type) =>
-  `<span class="type-badge ${TYPES[type].className}"><span class="type-dot"></span>${TYPES[type].label}</span>`;
+  `<span class="type-badge ${typeInfo(type).className}"><span class="type-dot"></span>${typeInfo(type).label}</span>`;
 
-const statusBadge = (status) =>
-  `<span class="status-badge status-${status.toLowerCase()}"><span></span>${STATUS_LABEL[status]}</span>`;
+const statusBadge = (status) => {
+  const value = String(status || '');
+  return `<span class="status-badge status-${esc(value.toLowerCase())}"><span></span>${esc(STATUS_LABEL[value] || value)}</span>`;
+};
 
 const settingRow = (key, title, description, enabled) => `
   <div class="setting-row">
@@ -150,7 +173,7 @@ function renderShell(content) {
   const classes = ['app-shell', `font-${d.fontSize}`, d.strongerText && 'text-strong', d.highContrast && 'high-contrast', d.spacious && 'spacious-ui', d.reduceMotion && 'reduced-motion'].filter(Boolean).join(' ');
   const nav = (view, iconName, label, badge = '') =>
     `<button class="${state.view === view ? 'active' : ''}" data-action="nav" data-view="${view}" data-focus="nav-${view}">${icon(iconName)}<span>${label}</span>${badge}</button>`;
-  const syncText = state.syncError ? 'Verbinding verbroken' : state.lastSync ? `Live · bijgewerkt ${clock(state.lastSync)}` : 'Verbinden…';
+  const syncText = state.syncError ? state.syncError : state.lastSync ? `Live · bijgewerkt ${clock(state.lastSync)}` : 'Verbinden…';
 
   return `
   <div class="${classes}">
@@ -178,7 +201,7 @@ function renderShell(content) {
           ${nav('settings', 'settings', 'Instellingen')}
         </nav>
         <div class="sidebar-footer">
-          <div class="service-state"><span></span><div><strong>${state.syncError ? 'Geen verbinding met server' : 'Alle systemen actief'}</strong><small>Laatste controle ${state.lastSync ? clock(state.lastSync) : '–'}</small></div></div>
+          <div class="service-state"><span></span><div><strong>${state.syncError === AUTH_ERROR ? AUTH_ERROR : state.syncError ? 'Geen verbinding met server' : 'Alle systemen actief'}</strong><small>Laatste controle ${state.lastSync ? clock(state.lastSync) : '–'}</small></div></div>
           <p>EVENT AID <span>v1.0</span></p>
         </div>
       </aside>
@@ -204,13 +227,13 @@ function renderList() {
     const fresh = isNew(i);
     return `
     <button class="incident-card ${fresh ? 'is-new' : ''}" data-action="open" data-id="${esc(i.id)}">
-      <span class="incident-stripe ${TYPES[i.type].className}"></span>
+      <span class="incident-stripe ${typeInfo(i.type).className}"></span>
       <div class="incident-main">
         <div class="incident-tags">${typeBadge(i.type)}${fresh ? '<span class="new-label">Nieuw</span>' : ''}</div>
-        <strong class="incident-title">${esc(i.beschrijving)}</strong>
-        <span class="incident-location">${icon('pin', 15)}${esc(i.locatie || 'Geen locatie gedeeld')}</span>
+        <strong class="incident-title">${esc(descriptionText(i))}</strong>
+        <span class="incident-location">${icon('pin', 15)}${esc(locationText(i))}</span>
       </div>
-      <div class="incident-time"><strong>${relativeTime(i.aangemaakt_op)}</strong><span>${esc(i.id)}</span></div>
+      <div class="incident-time"><strong>${relativeTime(i.tijd)}</strong><span>#${esc(i.id)}</span></div>
       ${statusBadge(i.status)}
       <span class="card-arrow">${icon('arrow', 20)}</span>
     </button>`;
@@ -244,7 +267,7 @@ function renderDetail(i) {
 
   const location = hasLocation(i)
     ? festivalMap({ compact: true, highlighted: i.type })
-    : `<div class="no-location"><span>${icon('pin', 24)}</span><strong>Geen locatie gedeeld</strong><p>De melder heeft geen GPS-locatie meegestuurd.</p></div>`;
+    : `<div class="no-location"><span>${icon('pin', 24)}</span><strong>${i.zone ? 'Geen GPS-locatie gedeeld' : 'Geen locatie gedeeld'}</strong><p>De melder heeft geen GPS-locatie meegestuurd.</p></div>`;
 
   return `
   <section class="content detail-view">
@@ -252,14 +275,14 @@ function renderDetail(i) {
     <div class="detail-heading">
       <div>
         <div class="detail-labels">${typeBadge(i.type)}${statusBadge(i.status)}</div>
-        <h1>${esc(i.beschrijving)}</h1>
-        <div class="detail-time">${icon('clock', 17)}${fullDate(i.aangemaakt_op)}<span>·</span>${esc(i.id)}</div>
+        <h1>${esc(descriptionText(i))}</h1>
+        <div class="detail-time">${icon('clock', 17)}${fullDate(i.tijd)}<span>·</span>#${esc(i.id)}</div>
       </div>
       <div class="detail-actions">${actions}</div>
     </div>
     <div class="detail-grid">
       <div class="detail-column">
-        <article class="panel description-panel"><p class="panel-kicker">BESCHRIJVING</p><p>${esc(i.detail || i.beschrijving)}</p></article>
+        <article class="panel description-panel"><p class="panel-kicker">BESCHRIJVING</p><p>${esc(descriptionText(i))}</p></article>
         <article class="panel reporter-panel">
           <p class="panel-kicker">MELDER</p>
           <div class="reporter">
@@ -271,7 +294,7 @@ function renderDetail(i) {
       </div>
       <article class="panel location-panel">
         <div class="location-header">
-          <div><p class="panel-kicker">LOCATIE</p><strong>${esc(i.locatie || 'Onbekend')}</strong></div>
+          <div><p class="panel-kicker">LOCATIE</p><strong>${esc(locationText(i))}</strong></div>
           ${hasLocation(i) ? `<span>${Number(i.lat).toFixed(4)}, ${Number(i.lon).toFixed(4)}</span>` : ''}
         </div>
         ${location}
@@ -285,8 +308,8 @@ function renderMap() {
   const items = active.map((i) => `
     <button data-action="open" data-id="${esc(i.id)}">
       ${typeBadge(i.type)}
-      <strong>${esc(i.beschrijving)}</strong>
-      <small>${relativeTime(i.aangemaakt_op)} · ${esc(i.locatie)}</small>
+      <strong>${esc(descriptionText(i))}</strong>
+      <small>${relativeTime(i.tijd)} · ${esc(locationText(i))}</small>
     </button>`).join('');
 
   return `
@@ -313,10 +336,10 @@ const PIN_POSITIONS = [[31, 28], [66, 33], [25, 67], [72, 71]];
 
 function festivalMap({ crowd = false, incidents = [], compact = false, highlighted = null } = {}) {
   const pins = compact
-    ? `<span class="map-pin pin-focus ${highlighted ? TYPES[highlighted].className : ''}" role="img" aria-label="Locatie van de melding">${icon('pin', 20)}</span>`
+    ? `<span class="map-pin pin-focus ${highlighted ? typeInfo(highlighted).className : ''}" role="img" aria-label="Locatie van de melding">${icon('pin', 20)}</span>`
     : incidents.map((i, index) => {
         const [left, top] = PIN_POSITIONS[index % PIN_POSITIONS.length];
-        return `<button class="map-pin ${TYPES[i.type].className}" style="left:${left}%;top:${top}%" data-action="open" data-id="${esc(i.id)}" aria-label="${TYPES[i.type].label}: ${esc(i.beschrijving)}">${icon('pin', 19)}</button>`;
+        return `<button class="map-pin ${typeInfo(i.type).className}" style="left:${left}%;top:${top}%" data-action="open" data-id="${esc(i.id)}" aria-label="${typeInfo(i.type).label}: ${esc(descriptionText(i))}">${icon('pin', 19)}</button>`;
       }).join('');
 
   return `
@@ -445,11 +468,11 @@ async function refresh({ notify = true } = {}) {
     const arrived = incidents.filter((i) => !previousIds.has(i.id));
     state.incidents = incidents;
     state.lastSync = new Date();
-    state.syncError = false;
+    state.syncError = null;
     if (notify && previousIds.size) alertNewIncidents(arrived);
   } catch (error) {
     console.error(error);
-    state.syncError = true;
+    state.syncError = error.status === 401 ? AUTH_ERROR : SYNC_ERROR;
   }
   render();
 }
@@ -468,7 +491,7 @@ function alertNewIncidents(arrived) {
   if (!emergencies.length) return;
   if (state.settings.sound) playAlertSound();
   if (state.settings.desktopNotices && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    emergencies.forEach((i) => new Notification(`${TYPES[i.type].label}: ${i.beschrijving}`, { body: i.locatie || '', tag: i.id }));
+    emergencies.forEach((i) => new Notification(`${typeInfo(i.type).label}: ${descriptionText(i)}`, { body: locationText(i), tag: String(i.id) }));
   }
 }
 
@@ -505,7 +528,7 @@ root.addEventListener('click', async (event) => {
       state[el.dataset.group] = el.dataset.value;
       break;
     case 'open':
-      state.selectedId = el.dataset.id;
+      state.selectedId = Number(el.dataset.id);
       window.scrollTo(0, 0);
       break;
     case 'back':
@@ -514,11 +537,11 @@ root.addEventListener('click', async (event) => {
     case 'status': {
       el.disabled = true;
       try {
-        const updated = await Api.updateStatus(el.dataset.id, el.dataset.status);
+        const updated = await Api.updateStatus(Number(el.dataset.id), el.dataset.status);
         state.incidents = state.incidents.map((i) => (i.id === updated.id ? { ...i, ...updated } : i));
       } catch (error) {
         console.error(error);
-        alert('De status kon niet worden opgeslagen. Probeer het opnieuw.');
+        alert(error.status === 401 ? AUTH_ERROR : 'De status kon niet worden opgeslagen. Probeer het opnieuw.');
       }
       break;
     }
