@@ -21,6 +21,8 @@ const AUTH_ERROR = 'Geen toegang tot de API (controleer de key)';
 const SYNC_ERROR = 'Verbinding verbroken';
 const NEW_THRESHOLD_MIN = 5;
 const REFRESH_MS = 10000;
+const DRUKTE_MS = 30000;
+const KAART_FOUT = 'Kaartgegevens konden niet worden geladen.';
 
 const DEFAULT_DISPLAY = { fontSize: 'standard', strongerText: false, highContrast: false, spacious: false, reduceMotion: false };
 const DEFAULT_SETTINGS = { sound: true, desktopNotices: false, autoRefresh: true };
@@ -33,7 +35,11 @@ const state = {
   selectedId: null,
   statusFilter: 'ALLE',
   typeFilter: 'ALLE',
-  crowd: false,
+  crowd: true,
+  // Kaart: podia en locaties worden één keer geladen, drukte elke 30 seconden.
+  kaart: { podia: [], locaties: [], drukte: [], basisGeladen: false, drukteSync: null, fout: null },
+  kaartInfo: null, // { soort: 'podium' | 'locatie' | 'melding', id } van het open infovenster
+  kaartZoom: 1,
   lastSync: null,
   syncError: null, // null of de foutmelding die in de sync-indicator staat
   display: load('ehbo.display', DEFAULT_DISPLAY),
@@ -41,6 +47,7 @@ const state = {
 };
 
 let refreshTimer = null;
+let drukteTimer = null;
 const root = document.getElementById('app');
 
 /* ---------- Hulpfuncties ---------- */
@@ -266,7 +273,7 @@ function renderDetail(i) {
   ].filter(Boolean).join('');
 
   const location = hasLocation(i)
-    ? festivalMap({ compact: true, highlighted: i.type })
+    ? festivalMap({ compact: true, focus: i })
     : `<div class="no-location"><span>${icon('pin', 24)}</span><strong>${i.zone ? 'Geen GPS-locatie gedeeld' : 'Geen locatie gedeeld'}</strong><p>De melder heeft geen GPS-locatie meegestuurd.</p></div>`;
 
   return `
@@ -312,51 +319,224 @@ function renderMap() {
       <small>${relativeTime(i.tijd)} · ${esc(locationText(i))}</small>
     </button>`).join('');
 
+  const drukteTekst = state.kaart.drukteSync ? `Live drukte per podium · ${clock(state.kaart.drukteSync)}` : 'Live drukte per podium';
+  const drukteLegenda = Object.values(DRUKTE_STIJL)
+    .map((d) => `<span><i style="background:${d.kleur}"></i>${d.label}</span>`).join('');
+  const typesOpKaart = [...new Set(state.kaart.locaties.map((l) => l.type))];
+  const voorzieningLegenda = typesOpKaart
+    .map((type) => locatieStijl(type))
+    .map((s) => `<span><em class="kaart-punt legend-punt" style="--kleur:${s.kleur}">${puntInhoud(s)}</em>${esc(s.label)}</span>`).join('');
+
   return `
   <section class="content map-view">
     <div class="page-heading map-heading">
       <div><p class="eyebrow">LIVE OVERZICHT</p><h1>Terreinkaart</h1><p>${active.length} actieve meldingen op het festivalterrein.</p></div>
-      <label class="toggle"><span><strong>Drukte tonen</strong><small>Live drukte per podium</small></span>
+      <label class="toggle"><span><strong>Drukte tonen</strong><small>${drukteTekst}</small></span>
         <input type="checkbox" data-toggle="crowd" ${state.crowd ? 'checked' : ''}><i></i></label>
     </div>
     <div class="map-layout">
-      ${festivalMap({ crowd: state.crowd, incidents: active })}
+      ${festivalMap({ incidents: active })}
       <aside class="map-list">
         <div class="map-list-heading"><strong>Actieve meldingen</strong><span>${active.length}</span></div>
         ${items}
         <div class="legend"><p>Kaartlegenda</p><span><i class="legend-medical"></i>Medisch</span><span><i class="legend-security"></i>Security</span><span><i class="legend-other"></i>Overig</span></div>
+        <div class="legend"><p>Drukte</p>${drukteLegenda}</div>
+        ${voorzieningLegenda ? `<div class="legend"><p>Voorzieningen</p>${voorzieningLegenda}</div>` : ''}
       </aside>
     </div>
   </section>`;
 }
 
-/* Getekende plattegrond uit het ontwerp. Pinposities zijn nu vaste plekken;
-   vervang PIN_POSITIONS door een lat/lon -> % omrekening of een echte kaartlaag (bijv. Leaflet) zodra de terreingrenzen bekend zijn. */
-const PIN_POSITIONS = [[31, 28], [66, 33], [25, 67], [72, 71]];
+/* ---------- Festivalkaart (zelfde afbeelding en omrekening als de app, zie kaart.js) ---------- */
 
-function festivalMap({ crowd = false, incidents = [], compact = false, highlighted = null } = {}) {
-  const pins = compact
-    ? `<span class="map-pin pin-focus ${highlighted ? typeInfo(highlighted).className : ''}" role="img" aria-label="Locatie van de melding">${icon('pin', 20)}</span>`
-    : incidents.map((i, index) => {
-        const [left, top] = PIN_POSITIONS[index % PIN_POSITIONS.length];
-        return `<button class="map-pin ${typeInfo(i.type).className}" style="left:${left}%;top:${top}%" data-action="open" data-id="${esc(i.id)}" aria-label="${typeInfo(i.type).label}: ${esc(descriptionText(i))}">${icon('pin', 19)}</button>`;
-      }).join('');
+const ZOOM_STAPPEN = [1, 1.5, 2, 3];
+const SCHAAL_METER = 100;
+const PODIUM_AFSTAND = 14; // kaartpixels: voorzieningen dichterbij een podium worden in de weergave opzij gezet
+
+const posStyle = (pos) => `left:${pos.left.toFixed(3)}%;top:${pos.top.toFixed(3)}%`;
+
+function zoneVanPodium(podium) {
+  return state.kaart.drukte.find((z) => String(z.naam).toUpperCase() === String(podium.naam).toUpperCase()) || null;
+}
+
+function isGekozen(soort, id) {
+  return state.kaartInfo?.soort === soort && state.kaartInfo.id === id;
+}
+
+// Pictogram uit de app, of een letter als er geen passend pictogram is.
+function puntInhoud(stijl) {
+  return stijl.picto ? `<img src="img/picto/${stijl.picto}.png" alt="" draggable="false">` : `<b>${esc(stijl.letter || '?')}</b>`;
+}
+
+// Podium = klikbaar zone-vierkant (zelfde middelpunt en oppervlak als de zone, zie zoneNaarVierkant).
+// Geen marker in het midden, zodat de stagenaam op de kaart leesbaar blijft.
+const PODIUM_VAK_ZONDER_ZONE = 56; // kaartpixels, als er (nog) geen zone bekend is
+
+function podiumVak(podium, zone) {
+  const vierkant = zone ? zoneNaarVierkant(zone) : null;
+  if (vierkant) return vierkant;
+  const midden = latLonNaarKaart(Number(podium.lat), Number(podium.lon));
+  const zijde = PODIUM_VAK_ZONDER_ZONE;
+  return { x: midden.x - zijde / 2, y: midden.y - zijde / 2, zijde };
+}
+
+function podiumMarkers() {
+  const vakken = [];
+  const labels = [];
+  state.kaart.podia.forEach((p) => {
+    if (!kaartPositie(p.lat, p.lon)) return;
+    const zone = zoneVanPodium(p);
+    const vak = podiumVak(p, zone);
+    const metData = zone && zone.tijd != null;
+    const drukte = metData ? drukteStijl(zone.niveau) : null;
+
+    const classes = ['kaart-podium', state.crowd && (metData ? 'met-drukte' : 'geen-data'), isGekozen('podium', p.id) && 'is-selected'].filter(Boolean).join(' ');
+    const style = [
+      `left:${((vak.x / KAART.W) * 100).toFixed(3)}%`,
+      `top:${((vak.y / KAART.H) * 100).toFixed(3)}%`,
+      `width:${((vak.zijde / KAART.W) * 100).toFixed(3)}%`,
+      `height:${((vak.zijde / KAART.H) * 100).toFixed(3)}%`,
+      drukte && `--kleur:${drukte.kleur}`,
+    ].filter(Boolean).join(';');
+    const aria = `Podium ${p.naam}${metData ? `: ${drukte.label}, ${zone.percentage}%` : ': geen drukte-gegevens'}`;
+    vakken.push(`<button class="${classes}" style="${style}" data-action="map-info" data-soort="podium" data-id="${esc(p.id)}" aria-label="${esc(aria)}"></button>`);
+
+    // Percentage-label in een eigen laag boven de voorzieningen, net buiten de rechterbovenhoek.
+    if (state.crowd) {
+      const hoek = `left:${(((vak.x + vak.zijde) / KAART.W) * 100).toFixed(3)}%;top:${((vak.y / KAART.H) * 100).toFixed(3)}%`;
+      labels.push(`<span class="podium-label ${metData ? '' : 'geen-data'}" style="${hoek}${drukte ? `;--kleur:${drukte.kleur}` : ''}" aria-hidden="true">${metData ? `${esc(zone.percentage)}%` : '–'}</span>`);
+    }
+  });
+  return vakken.join('') + labels.join('');
+}
+
+function locatieMarkers() {
+  const zichtbaar = state.kaart.locaties
+    .map((l) => ({ l, pos: kaartPositie(l.lat, l.lon) }))
+    .filter((v) => v.pos);
+
+  // Voorzieningen op exact dezelfde plek iets uit elkaar zetten (alleen weergave, in schermpixels).
+  const groepen = new Map();
+  zichtbaar.forEach((v) => {
+    const sleutel = `${v.pos.left.toFixed(2)},${v.pos.top.toFixed(2)}`;
+    groepen.set(sleutel, [...(groepen.get(sleutel) || []), v]);
+  });
+
+  // Podiumposities in kaartpixels, om voorzieningen die eronder vallen opzij te zetten.
+  const podia = state.kaart.podia
+    .filter((p) => p.lat != null && p.lon != null)
+    .map((p) => latLonNaarKaart(Number(p.lat), Number(p.lon)));
+
+  return [...groepen.values()].flatMap((groep) => groep.map((v, index) => {
+    const { l, pos } = v;
+    const stijl = locatieStijl(l.type);
+    let dx = 0;
+    let dy = 0;
+    if (groep.length > 1) {
+      const hoek = (index / groep.length) * 2 * Math.PI;
+      dx += Math.cos(hoek) * 0.6;
+      dy += Math.sin(hoek) * 0.6;
+    }
+    const punt = latLonNaarKaart(Number(l.lat), Number(l.lon));
+    const podium = podia.find((p) => Math.hypot(punt.x - p.x, punt.y - p.y) < PODIUM_AFSTAND);
+    if (podium) {
+      const afstand = Math.hypot(punt.x - podium.x, punt.y - podium.y);
+      const [rx, ry] = afstand > 0.5 ? [(punt.x - podium.x) / afstand, (punt.y - podium.y) / afstand] : [0, -1];
+      dx += rx * 1.3;
+      dy += ry * 1.3;
+    }
+    const uitwijk = dx || dy ? `;--dx:${dx.toFixed(2)};--dy:${dy.toFixed(2)}` : '';
+    return `<button class="kaart-punt ${isGekozen('locatie', l.id) ? 'is-selected' : ''}" style="${posStyle(pos)};--kleur:${stijl.kleur}${uitwijk}"
+      data-action="map-info" data-soort="locatie" data-id="${esc(l.id)}" aria-label="${esc(`${stijl.label}: ${l.naam}`)}">${puntInhoud(stijl)}</button>`;
+  })).join('');
+}
+
+function meldingMarkers(incidents) {
+  return incidents.map((i) => {
+    const pos = kaartPositie(i.lat, i.lon);
+    if (!pos) return '';
+    const classes = ['map-pin', typeInfo(i.type).className, i.status === 'OPEN' && 'is-open', isGekozen('melding', i.id) && 'is-selected'].filter(Boolean).join(' ');
+    return `<button class="${classes}" style="${posStyle(pos)}" data-action="map-info" data-soort="melding" data-id="${esc(i.id)}"
+      aria-label="${esc(`${typeInfo(i.type).label}: ${descriptionText(i)}`)}">${icon('pin', 16)}</button>`;
+  }).join('');
+}
+
+function kaartInfoVenster(incidents) {
+  const info = state.kaartInfo;
+  if (!info) return '';
+  let item, pos, inhoud;
+
+  if (info.soort === 'podium') {
+    item = state.kaart.podia.find((p) => p.id === info.id);
+    if (!item) return '';
+    const zone = zoneVanPodium(item);
+    const d = zone ? drukteStijl(zone.niveau) : null;
+    inhoud = `
+      <p class="map-info-kicker">PODIUM</p>
+      <strong>${esc(item.naam)}</strong>
+      ${zone ? `
+        <span class="drukte-chip" style="--kleur:${d.kleur}">${esc(d.label)}</span>
+        <p>${esc(zone.percentage)}% · ${esc(zone.aantal)} van ${esc(zone.capaciteit)} personen</p>
+        <small>Trend: ${esc(TREND_LABEL[zone.trend] || zone.trend || 'onbekend')}${zone.tijd ? ` · geteld ${clock(zone.tijd)}` : ''}</small>`
+      : '<p>Geen drukte-gegevens voor dit podium.</p>'}`;
+  } else if (info.soort === 'locatie') {
+    item = state.kaart.locaties.find((l) => l.id === info.id);
+    if (!item) return '';
+    inhoud = `
+      <p class="map-info-kicker">${esc(locatieStijl(item.type).label.toUpperCase())}</p>
+      <strong>${esc(item.naam)}</strong>
+      ${item.omschrijving ? `<p>${esc(item.omschrijving)}</p>` : ''}`;
+  } else {
+    item = incidents.find((i) => i.id === info.id);
+    if (!item) return '';
+    inhoud = `
+      <div class="map-info-badges">${typeBadge(item.type)}${statusBadge(item.status)}</div>
+      <strong>${esc(descriptionText(item))}</strong>
+      <small>${relativeTime(item.tijd)} · ${esc(locationText(item))}</small>
+      <button class="map-info-open" data-action="open" data-id="${esc(item.id)}">Melding openen ${icon('arrow', 15)}</button>`;
+  }
+
+  pos = kaartPositie(item.lat, item.lon);
+  if (!pos) return '';
+  const left = Math.min(86, Math.max(14, pos.left));
+  return `
+    <div class="map-info ${pos.top < 30 ? 'onder' : ''}" style="left:${left.toFixed(3)}%;top:${pos.top.toFixed(3)}%" role="dialog" aria-label="Informatie">
+      <button class="map-info-close" data-action="map-info-close" aria-label="Sluiten">×</button>
+      ${inhoud}
+    </div>`;
+}
+
+function festivalMap({ incidents = [], compact = false, focus = null } = {}) {
+  const zoom = compact ? 1 : state.kaartZoom;
+  const schaalBreedte = (SCHAAL_METER / KAART.METER_PER_PIXEL / KAART.W) * 100;
+  let lagen;
+
+  if (compact) {
+    const pos = focus ? kaartPositie(focus.lat, focus.lon) : null;
+    lagen = pos
+      ? `<span class="map-pin pin-focus ${typeInfo(focus.type).className}" style="${posStyle(pos)}" role="img" aria-label="Locatie van de melding">${icon('pin', 18)}</span>`
+      : '<p class="map-notice">Deze locatie valt buiten de festivalkaart.</p>';
+  } else {
+    lagen = `${locatieMarkers()}${podiumMarkers()}${meldingMarkers(incidents)}${kaartInfoVenster(incidents)}`;
+  }
+
+  const melding = !compact && state.kaart.fout ? `<p class="map-notice">${esc(state.kaart.fout)}</p>` : '';
+  const zoomIndex = ZOOM_STAPPEN.indexOf(zoom);
 
   return `
   <div class="festival-map ${compact ? 'compact' : ''}">
-    <div class="map-grid"></div>
-    <div class="water water-one"></div><div class="water water-two"></div>
-    <div class="road road-one"></div><div class="road road-two"></div>
-    <div class="stage stage-a ${crowd ? 'crowd-red' : ''}"><b>NORTH</b><span>STAGE</span></div>
-    <div class="stage stage-b ${crowd ? 'crowd-orange' : ''}"><b>CORE</b><span>STAGE</span></div>
-    <div class="stage stage-c ${crowd ? 'crowd-green' : ''}"><b>SOUTH</b><span>STAGE</span></div>
-    <div class="facility facility-one">EHBO</div>
-    <div class="facility facility-two">FOOD</div>
-    <div class="facility facility-three">WC</div>
-    <div class="map-label entrance">HOOFDINGANG</div>
-    ${pins}
-    <div class="map-controls"><button aria-label="Inzoomen">+</button><button aria-label="Uitzoomen">−</button></div>
-    <div class="map-scale">50 m</div>
+    <div class="site-map-scroll">
+      <div class="site-map zoom-${String(zoom).replace('.', '-')}" style="width:${zoom * 100}%">
+        <img src="${KAART.AFBEELDING}" alt="Plattegrond van het festivalterrein" ${compact ? '' : 'data-action="map-info-close"'} draggable="false">
+        ${lagen}
+        <div class="map-scale" style="width:${schaalBreedte.toFixed(2)}%">${SCHAAL_METER} m</div>
+      </div>
+    </div>
+    ${melding}
+    ${compact ? '' : `<div class="map-controls">
+      <button data-action="zoom" data-richting="in" aria-label="Inzoomen" ${zoomIndex >= ZOOM_STAPPEN.length - 1 ? 'disabled' : ''}>+</button>
+      <button data-action="zoom" data-richting="uit" aria-label="Uitzoomen" ${zoomIndex <= 0 ? 'disabled' : ''}>−</button>
+    </div>`}
   </div>`;
 }
 
@@ -451,8 +631,20 @@ function render() {
   else if (state.view === 'settings') content = renderSettings();
   else content = renderList();
 
+  // Kaart: het midden van het zichtbare deel bewaren, zodat verversen en zoomen niet terugspringen.
+  const scroller = root.querySelector('.map-view .site-map-scroll');
+  const midden = scroller && scroller.scrollWidth
+    ? { x: (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth, y: (scroller.scrollTop + scroller.clientHeight / 2) / scroller.scrollHeight }
+    : null;
+
   root.innerHTML = renderShell(content);
   document.title = `${openCount() ? `(${openCount()}) ` : ''}EHBO Meldingen · Event Aid`;
+
+  const nieuweScroller = root.querySelector('.map-view .site-map-scroll');
+  if (midden && nieuweScroller) {
+    nieuweScroller.scrollLeft = midden.x * nieuweScroller.scrollWidth - nieuweScroller.clientWidth / 2;
+    nieuweScroller.scrollTop = midden.y * nieuweScroller.scrollHeight - nieuweScroller.clientHeight / 2;
+  }
 
   if (focusKey) {
     root.querySelector(`[data-focus="${focusKey}"], [data-setting="${focusKey}"]`)?.focus();
@@ -477,13 +669,63 @@ async function refresh({ notify = true } = {}) {
   render();
 }
 
+// Podia en voorzieningen veranderen niet tijdens het festival: één keer laden.
+let kaartBasisBezig = false;
+async function laadKaartBasis() {
+  if (state.kaart.basisGeladen || kaartBasisBezig) return;
+  kaartBasisBezig = true;
+  try {
+    const [podia, locaties] = await Promise.all([Api.getPodia(), Api.getLocaties()]);
+    state.kaart.podia = Array.isArray(podia) ? podia : [];
+    state.kaart.locaties = Array.isArray(locaties) ? locaties : [];
+    state.kaart.basisGeladen = true;
+    state.kaart.fout = null;
+  } catch (error) {
+    console.error(error);
+    state.kaart.fout = error.status === 401 ? AUTH_ERROR : KAART_FOUT;
+  } finally {
+    kaartBasisBezig = false;
+  }
+  render();
+}
+
+// Drukte alleen ophalen als de kaart in beeld is.
+let drukteBezig = false;
+async function verversDrukte() {
+  if (!state.user || state.view !== 'map' || state.selectedId != null || drukteBezig) return;
+  drukteBezig = true;
+  try {
+    const drukte = await Api.getDrukte();
+    state.kaart.drukte = Array.isArray(drukte) ? drukte : [];
+    state.kaart.drukteSync = new Date();
+    if (state.kaart.basisGeladen) state.kaart.fout = null;
+  } catch (error) {
+    console.error(error);
+    state.kaart.fout = error.status === 401 ? AUTH_ERROR : KAART_FOUT;
+  } finally {
+    drukteBezig = false;
+  }
+  render();
+}
+
+function kaartOpenen() {
+  laadKaartBasis();
+  const verouderd = !state.kaart.drukteSync || Date.now() - state.kaart.drukteSync.getTime() >= DRUKTE_MS;
+  if (verouderd) verversDrukte();
+}
+
 function startAutoRefresh() {
   stopAutoRefresh();
-  if (state.settings.autoRefresh) refreshTimer = setInterval(refresh, REFRESH_MS);
+  if (state.settings.autoRefresh) {
+    refreshTimer = setInterval(refresh, REFRESH_MS);
+    drukteTimer = setInterval(verversDrukte, DRUKTE_MS);
+  }
 }
 function stopAutoRefresh() {
   clearInterval(refreshTimer);
+  clearInterval(drukteTimer);
   refreshTimer = null;
+  drukteTimer = null;
 }
 
 function alertNewIncidents(arrived) {
@@ -523,17 +765,35 @@ root.addEventListener('click', async (event) => {
     case 'nav':
       state.view = el.dataset.view;
       state.selectedId = null;
+      state.kaartInfo = null;
       break;
     case 'filter':
       state[el.dataset.group] = el.dataset.value;
       break;
     case 'open':
       state.selectedId = Number(el.dataset.id);
+      state.kaartInfo = null;
       window.scrollTo(0, 0);
       break;
     case 'back':
       state.selectedId = null;
       break;
+    case 'map-info': {
+      const keuze = { soort: el.dataset.soort, id: Number(el.dataset.id) };
+      state.kaartInfo = isGekozen(keuze.soort, keuze.id) ? null : keuze;
+      break;
+    }
+    case 'map-info-close':
+      if (!state.kaartInfo) return;
+      state.kaartInfo = null;
+      break;
+    case 'zoom': {
+      const index = ZOOM_STAPPEN.indexOf(state.kaartZoom);
+      const nieuw = index + (el.dataset.richting === 'in' ? 1 : -1);
+      if (nieuw < 0 || nieuw >= ZOOM_STAPPEN.length) return;
+      state.kaartZoom = ZOOM_STAPPEN[nieuw];
+      break;
+    }
     case 'status': {
       el.disabled = true;
       try {
@@ -559,6 +819,8 @@ root.addEventListener('click', async (event) => {
       state.user = null;
       state.selectedId = null;
       state.view = 'list';
+      state.kaartInfo = null;
+      state.kaartZoom = 1;
       break;
     case 'forgot':
       return; // TODO: koppelen aan wachtwoord-herstel van de backend
@@ -566,6 +828,7 @@ root.addEventListener('click', async (event) => {
       return;
   }
   render();
+  if (state.user && state.view === 'map' && state.selectedId == null) kaartOpenen();
 });
 
 root.addEventListener('change', (event) => {
