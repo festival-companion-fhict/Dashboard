@@ -176,31 +176,60 @@ h1 { margin-top: 5px; font: 800 29px/1.2 'Manrope'; letter-spacing: -.025em; col
 .legend span { display: flex; align-items: center; gap: 6px; }.legend i { width: 7px; height: 7px; border-radius: 50%; }
 .legend-medical { background: #df454a; }.legend-security { background: #e88636; }.legend-other { background: #4f8ecf; }
 
-.festival-map { min-height: 580px; position: relative; overflow: hidden; background: #e8eddf; isolation: isolate; }
-.festival-map.compact { min-height: 350px; border-top: 1px solid #e2e7eb; }
-.map-grid { position: absolute; inset: 0; opacity: .18; background-image: linear-gradient(#849182 1px, transparent 1px), linear-gradient(90deg, #849182 1px, transparent 1px); background-size: 36px 36px; transform: rotate(4deg) scale(1.2); }
-.water { position: absolute; background: #9bd2dc; box-shadow: inset 0 0 0 4px #ffffff55; z-index: 1; }
-.water-one { width: 55%; height: 18%; top: 43%; left: 19%; transform: rotate(-19deg); border-radius: 55% 45% 53% 47%; }
-.water-two { width: 20%; height: 13%; bottom: 7%; right: 17%; border-radius: 50%; }
-.road { position: absolute; z-index: 2; background: #f4f1e7; border: 2px solid #dad8cd; }
-.road-one { width: 115%; height: 46px; left: -8%; top: 43%; transform: rotate(27deg); }
-.road-two { width: 92%; height: 38px; left: 0; top: 64%; transform: rotate(-14deg); }
-.stage { position: absolute; z-index: 4; width: 100px; height: 62px; background: #26364c; color: white; clip-path: polygon(13% 0, 87% 0, 100% 24%, 91% 100%, 9% 100%, 0 24%); display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: 0 10px 25px #13233c44; transition: .3s; }
-.stage b { font: 800 11px 'Manrope'; letter-spacing: .1em; }.stage span { color: #a9b5c4; font-size: 7px; letter-spacing: .14em; margin-top: 2px; }
-.stage-a { top: 10%; left: 45%; }.stage-b { top: 45%; left: 10%; }.stage-c { bottom: 8%; left: 53%; }
-.crowd-red { background: #b73e43; box-shadow: 0 0 0 8px #d84b5044; }.crowd-orange { background: #c87529; box-shadow: 0 0 0 8px #df8c3944; }.crowd-green { background: #347f63; box-shadow: 0 0 0 8px #47a47f44; }
-.facility { position: absolute; z-index: 4; padding: 7px 9px; background: white; border: 1px solid #cbd3d5; color: #64717a; font-size: 8px; font-weight: 800; border-radius: 3px; box-shadow: 0 2px 7px #34424b1c; }
-.facility-one { left: 76%; top: 34%; color: #c33f45; }.facility-two { left: 37%; top: 70%; }.facility-three { left: 21%; top: 24%; color: #3176b2; }
-.map-label { position: absolute; z-index: 3; color: #68766c; font: 800 7px 'Manrope'; letter-spacing: .12em; }.entrance { bottom: 3%; left: 14%; }
+.legend + .legend { margin-top: 16px; }
+
+/* Festivalkaart: afbeelding uit de app, markers in procenten zodat ze meeschalen */
+.festival-map { position: relative; overflow: hidden; background: #0b0b0b; isolation: isolate; display: flex; flex-direction: column; justify-content: center; }
+.festival-map.compact { border-top: 1px solid #e2e7eb; }
+.site-map-scroll { width: 100%; aspect-ratio: 1337 / 1176; overflow: auto; overscroll-behavior: contain; }
+.site-map { position: relative; aspect-ratio: 1337 / 1176; }
+.site-map > img { display: block; width: 100%; height: 100%; user-select: none; }
+/* Markers groeien minder hard dan de kaart: bij inzoomen komen ze los van elkaar */
+.site-map { --punt: 12px; }
+.site-map.zoom-1-5 { --punt: 14px; }
+.site-map.zoom-2 { --punt: 16px; }
+.site-map.zoom-3 { --punt: 18px; }
+.kaart-punt { position: absolute; z-index: 3; width: var(--punt); height: var(--punt); transform: translate(calc(-50% + var(--dx, 0) * var(--punt)), calc(-50% + var(--dy, 0) * var(--punt))); display: grid; place-items: center; padding: 0; background: var(--kleur); border: 1px solid #111; border-radius: 3px; box-shadow: 0 1px 3px #000a; transition: scale .15s; }
+.kaart-punt::after { content: ''; position: absolute; inset: calc((22px - var(--punt)) / -2); }
+.kaart-punt img { width: 78%; height: 78%; object-fit: contain; pointer-events: none; }
+.kaart-punt b { color: #111; font: 800 calc(var(--punt) * .68) / 1 'Manrope', sans-serif; pointer-events: none; }
+.legend-punt { --punt: 15px; position: static; transform: none; flex: none; box-shadow: none; }
+.legend-punt::after { display: none; }
+/* Podium = transparant zone-vierkant als klikvlak; geen vulling, zodat de stagenaam leesbaar blijft */
+.kaart-podium { position: absolute; z-index: 2; padding: 0; background: transparent; border: 0 solid transparent; border-radius: 3px; cursor: pointer; }
+.kaart-podium:hover, .kaart-podium:focus-visible { outline: 1.5px solid #ffffff99; outline-offset: 1px; }
+.kaart-podium.met-drukte { border: 2.5px solid var(--kleur); box-shadow: 0 0 8px color-mix(in srgb, var(--kleur) 60%, transparent), inset 0 0 6px color-mix(in srgb, var(--kleur) 35%, transparent); }
+.kaart-podium.geen-data { border: 1.5px solid #ffffffcc; }
+.kaart-podium.is-selected { outline: 2px solid white; outline-offset: 3px; }
+.podium-label { position: absolute; z-index: 4; transform: translate(-45%, calc(-100% - 3px)); padding: 1px 6px; background: var(--kleur, #111); color: #111; border-radius: 999px; box-shadow: 0 1px 4px #000a; font: 800 9px/1.35 'Manrope', sans-serif; letter-spacing: .02em; white-space: nowrap; pointer-events: none; }
+.podium-label.geen-data { background: #111; color: white; box-shadow: inset 0 0 0 1px #ffffffcc; }
+.kaart-punt:hover, .kaart-punt.is-selected { scale: 1.25; z-index: 7; }
+.kaart-punt.is-selected { outline: 2px solid #2877ca; outline-offset: 2px; }
 .map-pin { position: absolute; transform: translate(-50%, -100%) rotate(-45deg); z-index: 9; width: 36px; height: 36px; display: grid; place-items: center; border: 4px solid white; border-radius: 50% 50% 50% 0; box-shadow: 0 5px 12px #1d2c3c45; color: white; transition: .2s; }
 .map-pin svg { rotate: 45deg; }
 .map-pin:hover { scale: 1.12; }
 .map-pin.type-medical { background: #d94147; }.map-pin.type-security { background: #df7d2e; }.map-pin.type-toilet, .map-pin.type-afval, .map-pin.type-kapot, .map-pin.type-lekkage, .map-pin.type-verloren, .map-pin.type-overig { background: #3f83c6; }
-.pin-focus { left: 62%; top: 38%; width: 42px; height: 42px; animation: pinpulse 1.5s infinite; }
-@keyframes pinpulse { 50% { box-shadow: 0 6px 16px #1d2c3c45, 0 0 0 10px #de454722; } }
+.site-map .map-pin { z-index: 5; width: 26px; height: 26px; border-width: 3px; }
+.site-map .map-pin.is-open { z-index: 6; width: 34px; height: 34px; animation: pinpulse 1.5s infinite; }
+.site-map .map-pin.is-selected { scale: 1.15; z-index: 7; }
+.pin-focus { width: 38px; height: 38px; animation: pinpulse 1.5s infinite; }
+@keyframes pinpulse { 50% { box-shadow: 0 6px 16px #1d2c3c45, 0 0 0 10px #de454755; } }
+.map-info { position: absolute; z-index: 8; width: 232px; transform: translate(-50%, calc(-100% - 26px)); padding: 13px 15px 14px; background: white; border-radius: 10px; box-shadow: 0 10px 28px #0007; color: #334057; font-size: 11px; text-align: left; }
+.map-info.onder { transform: translate(-50%, 20px); }
+.map-info strong { display: block; margin: 4px 22px 6px 0; color: #1d2a3f; font: 700 14px/1.3 'Manrope'; }
+.map-info p { margin-top: 5px; color: #5d6a7e; line-height: 1.45; }
+.map-info small { display: block; margin-top: 6px; color: #949daa; font-size: 9px; }
+.map-info .map-info-kicker { margin: 0; color: #8a94a3; font-size: 8px; font-weight: 800; letter-spacing: .12em; }
+.map-info-close { position: absolute; right: 8px; top: 6px; width: 22px; height: 22px; color: #8a94a3; font-size: 17px; line-height: 1; }
+.map-info-badges { display: flex; flex-wrap: wrap; gap: 6px; padding-right: 20px; }
+.drukte-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; background: color-mix(in srgb, var(--kleur) 18%, white); color: #26354b; font-size: 9px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.drukte-chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--kleur); }
+.map-info-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; color: #2877ca; font-size: 10px; font-weight: 800; }
+.map-notice { position: absolute; left: 50%; top: 14px; z-index: 10; transform: translateX(-50%); padding: 7px 11px; background: white; color: #b3343a; border-radius: 6px; box-shadow: 0 3px 10px #0003; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .map-controls { position: absolute; right: 16px; bottom: 18px; z-index: 10; display: grid; border-radius: 6px; overflow: hidden; box-shadow: 0 3px 10px #21313d28; }
 .map-controls button { width: 34px; height: 32px; background: white; color: #415269; font-size: 18px; border-bottom: 1px solid #e1e5e8; }
-.map-scale { position: absolute; left: 18px; bottom: 17px; z-index: 5; border-bottom: 2px solid #5c6b6b; width: 55px; text-align: center; color: #56635f; font-size: 8px; padding-bottom: 2px; }
+.map-controls button:disabled { color: #c3cad3; cursor: default; }
+.map-scale { position: absolute; left: 2%; bottom: 2%; z-index: 2; padding-bottom: 2px; border-bottom: 2px solid #ffffffcc; color: #ffffffcc; font-size: 8px; text-align: center; white-space: nowrap; pointer-events: none; }
 
 .login-page { min-height: 100vh; display: grid; grid-template-columns: minmax(420px, .88fr) minmax(520px, 1.12fr); background: white; }
 .login-brand-panel { position: relative; overflow: hidden; padding: 48px 64px; background: #10233f; color: white; display: flex; flex-direction: column; justify-content: space-between; }
@@ -345,7 +374,6 @@ h1 { margin-top: 5px; font: 800 29px/1.2 'Manrope'; letter-spacing: -.025em; col
   .detail-actions button { flex: 1; justify-content: center; min-width: 155px; }
   .detail-grid { margin-top: 18px; }
   .map-heading { align-items: flex-start; }
-  .festival-map { min-height: 480px; }
   .login-page { display: block; background: #fbfcfd; }
   .login-brand-panel { display: none; }
   .login-form-panel { min-height: 100vh; padding: 34px 24px; }

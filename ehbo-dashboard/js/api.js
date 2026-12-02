@@ -4,6 +4,9 @@
    Endpoints:
      GET   {API_BASE}/meldingen             -> [ melding, ... ] (nieuwste eerst)
      PATCH {API_BASE}/meldingen/{id}        body: { status }  -> melding
+     GET   {API_BASE}/podia                 -> [ { id, naam, lat, lon }, ... ]
+     GET   {API_BASE}/locaties              -> [ { id, naam, type, lat, lon, omschrijving }, ... ]
+     GET   {API_BASE}/drukte                -> [ { zone_id, naam, niveau, percentage, ... }, ... ]
    Elke aanroep stuurt de header x-functions-key mee. Zonder geldige key: 401.
    Een melding: id, gebruiker_id, type, beschrijving, lat, lon, tijd (UTC), status, melder, zone
 ------------------------------------------------------------------ */
@@ -52,6 +55,21 @@ const Api = (() => {
         return { ...mockStore.find((m) => m.id === id) };
       }
       return request(`/meldingen/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+    },
+
+    async getPodia() {
+      if (CONFIG.USE_MOCK) return MOCK_PODIA.map((p) => ({ ...p }));
+      return request('/podia');
+    },
+
+    async getLocaties() {
+      if (CONFIG.USE_MOCK) return MOCK_LOCATIES.map((l) => ({ ...l }));
+      return request('/locaties');
+    },
+
+    async getDrukte() {
+      if (CONFIG.USE_MOCK) return MOCK_DRUKTE.map((z) => ({ ...z, tijd: new Date().toISOString() }));
+      return request('/drukte');
     },
   };
 })();
