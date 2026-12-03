@@ -36,8 +36,8 @@ const LOCATIE_STIJL = {
   ENTRANCE: { label: 'Ingang', kleur: '#7CFC00', picto: 'Pijl_rechts' },
   MEETINGPOINT: { label: 'Verzamelpunt', kleur: '#FF69B4', picto: 'Duo_kaart' },
   TOKENS: { label: 'Tokens', kleur: '#FFD700', picto: 'Token' },
-  LOCKERS: { label: 'Lockers', kleur: '#BBBBBB', picto: 'Locker' },
-  RECYCLE: { label: 'Recycling', kleur: '#2ECC71', picto: 'Recycle' },
+  LOCKERS: { label: 'Lockers', kleur: '#BBBBBB', picto: 'locker' },
+  RECYCLE: { label: 'Recycling', kleur: '#2ECC71', picto: 'recycle' },
   CHARGING: { label: 'Opladen', kleur: '#4DA6FF', picto: 'Opladen' },
 };
 const LOCATIE_ONBEKEND = { label: 'Voorziening', kleur: '#9AA3AF', letter: '?' };
