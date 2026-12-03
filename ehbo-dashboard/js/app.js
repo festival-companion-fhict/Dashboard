@@ -1,8 +1,4 @@
-/* ------------------------------------------------------------------
-   EHBO Meldingen Dashboard – applicatielogica (vanilla JS)
-   Alle schermen worden als HTML-string gerenderd in #app.
-   Klikken lopen via data-action attributen (event delegation).
------------------------------------------------------------------- */
+
 
 const TYPES = {
   MEDICAL: { label: 'Medisch', className: 'type-medical' },
@@ -133,8 +129,7 @@ const pageHeading = (eyebrow, title, intro, extra = '') => `
     ${extra}
   </div>`;
 
-/* ---------- Schermen ---------- */
-
+// schermen in html 
 function renderLogin() {
   return `
   <main class="login-page">
