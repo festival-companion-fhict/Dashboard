@@ -1,8 +1,4 @@
-/* ------------------------------------------------------------------
-   Festivalkaart: dezelfde afbeelding en omrekening als de app.
-   Posities staan in pixels van de afbeelding (1337 x 1176) en worden
-   als percentage getoond, zodat ze meeschalen met de getoonde grootte.
------------------------------------------------------------------- */
+// omtrek van de kaartafbeelding: 1337 x 1176 px, met de afbeelding in img/festivalkaart.png
 const KAART = {
   W: 1337,
   H: 1176,
@@ -39,10 +35,10 @@ const LOCATIE_STIJL = {
   INFO: { label: 'Informatie', kleur: '#FFFFFF', picto: 'Info' },
   ENTRANCE: { label: 'Ingang', kleur: '#7CFC00', picto: 'Pijl_rechts' },
   MEETINGPOINT: { label: 'Verzamelpunt', kleur: '#FF69B4', picto: 'Duo_kaart' },
-  TOKENS: { label: 'Tokens', kleur: '#FFD700', letter: 'T' },
-  LOCKERS: { label: 'Lockers', kleur: '#BBBBBB', letter: 'L' },
-  RECYCLE: { label: 'Recycling', kleur: '#2ECC71', letter: 'R' },
-  CHARGING: { label: 'Opladen', kleur: '#4DA6FF', letter: 'O' },
+  TOKENS: { label: 'Tokens', kleur: '#FFD700', picto: 'Token' },
+  LOCKERS: { label: 'Lockers', kleur: '#BBBBBB', picto: 'Locker' },
+  RECYCLE: { label: 'Recycling', kleur: '#2ECC71', picto: 'Recycle' },
+  CHARGING: { label: 'Opladen', kleur: '#4DA6FF', picto: 'Opladen' },
 };
 const LOCATIE_ONBEKEND = { label: 'Voorziening', kleur: '#9AA3AF', letter: '?' };
 
