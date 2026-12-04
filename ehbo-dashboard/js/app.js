@@ -25,7 +25,10 @@ const DEFAULT_SETTINGS = { sound: true, desktopNotices: false, autoRefresh: true
 
 const state = {
   user: null,
-  loginError: false,
+  loginError: null, // tekst van de foutmelding op het inlogscherm
+  authBezig: true, // true tijdens het opstarten en tijdens het doorsturen naar Microsoft
+  authUit: Auth.mode === 'uit', // inloggen niet beschikbaar: knop uit, niemand komt erin
+  geenToegang: null, // ingelogd account zonder rol ehbo
   incidents: [],
   view: 'list', // list | map | accessibility | settings
   selectedId: null,
@@ -129,8 +132,34 @@ const pageHeading = (eyebrow, title, intro, extra = '') => `
     ${extra}
   </div>`;
 
-// schermen in html 
+// schermen in html
 function renderLogin() {
+  const knopUit = state.authBezig || state.authUit;
+  return renderLoginPagina(`
+      <div class="login-form" id="login-form">
+        <div class="login-mobile-brand"><span class="brand-mark">${icon('pulse', 23)}</span><strong>EVENT AID</strong></div>
+        <p class="eyebrow">WELKOM TERUG</p>
+        <h2>Inloggen</h2>
+        <p class="form-intro">Log in met je Microsoft-medewerkersaccount.</p>
+        <p class="login-error" id="login-error" role="alert" ${state.loginError ? '' : 'hidden'}>${icon('alert', 16)}<span>${esc(state.loginError || '')}</span></p>
+        <button class="login-button" type="button" data-action="login" ${knopUit ? 'disabled' : ''}>${state.authBezig ? 'Bezig met inloggen…' : `Inloggen met Microsoft ${icon('arrow', 18)}`}</button>
+        <p class="login-help">Hulp nodig? Neem contact op met de coördinator.</p>
+      </div>`);
+}
+
+function renderGeenToegang() {
+  return renderLoginPagina(`
+      <div class="login-form">
+        <div class="login-mobile-brand"><span class="brand-mark">${icon('pulse', 23)}</span><strong>EVENT AID</strong></div>
+        <p class="eyebrow">ACCOUNT ZONDER RECHTEN</p>
+        <h2>Geen toegang</h2>
+        <p class="form-intro">Je bent ingelogd als <strong>${esc(state.geenToegang.naam)}</strong>, maar dit account heeft geen EHBO-rechten. Neem contact op met de coördinator.</p>
+        <button class="login-button" type="button" data-action="logout">${icon('logout', 18)} Uitloggen</button>
+      </div>`);
+}
+
+// Gedeelde opmaak van het inlog- en het geen-toegangscherm: links het merkpaneel, rechts de inhoud.
+function renderLoginPagina(inhoud) {
   return `
   <main class="login-page">
     <section class="login-brand-panel">
@@ -148,24 +177,7 @@ function renderLogin() {
         <div><strong>Beveiligde werkomgeving</strong><small>Alleen toegankelijk voor geautoriseerde medewerkers</small></div>
       </div>
     </section>
-    <section class="login-form-panel">
-      <form class="login-form" id="login-form" novalidate>
-        <div class="login-mobile-brand"><span class="brand-mark">${icon('pulse', 23)}</span><strong>EVENT AID</strong></div>
-        <p class="eyebrow">WELKOM TERUG</p>
-        <h2>Inloggen</h2>
-        <p class="form-intro">Gebruik je medewerkersaccount om verder te gaan.</p>
-        <label><span>Gebruikersnaam</span>
-          <input type="text" name="username" placeholder="Bijv. mees.jansen" autocomplete="username"></label>
-        <label><span>Wachtwoord</span>
-          <input type="password" name="password" placeholder="Vul je wachtwoord in" autocomplete="current-password"></label>
-        <p class="login-error" id="login-error" role="alert" ${state.loginError ? '' : 'hidden'}>${icon('alert', 16)}<span>${esc(state.loginError || '')}</span></p>
-        <div class="remember-row">
-          <label><input type="checkbox" name="remember"> <span>Ingelogd blijven op dit apparaat</span></label>
-          <button type="button" data-action="forgot">Wachtwoord vergeten?</button>
-        </div>
-        <button class="login-button" type="submit">Inloggen ${icon('arrow', 18)}</button>
-        <p class="login-help">Hulp nodig? Neem contact op met de coördinator.</p>
-      </form>
+    <section class="login-form-panel">${inhoud}
     </section>
   </main>`;
 }
@@ -613,6 +625,10 @@ function render() {
   // Focus bewaren over re-renders heen (belangrijk voor toetsenbordgebruik).
   const focusKey = document.activeElement?.dataset?.focus || document.activeElement?.dataset?.setting;
 
+  if (state.geenToegang) {
+    root.innerHTML = renderGeenToegang();
+    return;
+  }
   if (!state.user) {
     root.innerHTML = renderLogin();
     return;
@@ -808,17 +824,23 @@ root.addEventListener('click', async (event) => {
       state.display = { ...DEFAULT_DISPLAY };
       save('ehbo.display', state.display);
       break;
+    case 'login':
+      return inloggen();
     case 'logout':
-      Api.logout();
       stopAutoRefresh();
+      if (Auth.mode === 'msal') {
+        // Microsoft logt uit en stuurt terug naar de inlogpagina.
+        try { await Auth.logout(); } catch (error) { console.error(error); window.location.assign(window.location.origin + '/'); }
+        return;
+      }
+      await Auth.logout();
       state.user = null;
+      state.geenToegang = null;
       state.selectedId = null;
       state.view = 'list';
       state.kaartInfo = null;
       state.kaartZoom = 1;
       break;
-    case 'forgot':
-      return; // TODO: koppelen aan wachtwoord-herstel van de backend
     default:
       return;
   }
@@ -847,38 +869,61 @@ root.addEventListener('change', (event) => {
   }
 });
 
-root.addEventListener('submit', async (event) => {
-  if (event.target.id !== 'login-form') return;
-  event.preventDefault();
-  const form = new FormData(event.target);
-  const username = String(form.get('username') || '').trim();
-  const password = String(form.get('password') || '');
-  const errorEl = document.getElementById('login-error');
+/* ---------- Inloggen ---------- */
 
-  const showError = (message) => {
-    errorEl.querySelector('span').textContent = message;
-    errorEl.hidden = false;
-  };
+const NIET_BESCHIKBAAR = 'Inloggen is nu niet beschikbaar.';
 
-  if (!username || !password) return showError('Vul je gebruikersnaam en wachtwoord in.');
+// Na inloggen (of bij verversen met een bestaande sessie): rol controleren en het dashboard starten.
+async function naInloggen(user) {
+  if (!user) return render();
+  if (!user.heeftRol) {
+    state.geenToegang = user;
+    return render();
+  }
+  state.user = user;
+  await refresh({ notify: false });
+  startAutoRefresh();
+}
 
+async function inloggen() {
+  if (state.authUit || state.authBezig) return;
+  state.loginError = null;
+  state.authBezig = true;
+  render();
   try {
-    state.user = await Api.login(username, password);
-    state.user.initialen ||= state.user.naam.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-    await refresh({ notify: false });
-    startAutoRefresh();
+    const user = await Auth.login();
+    if (Auth.mode === 'msal') return; // de pagina gaat naar Microsoft en komt via start() terug
+    state.authBezig = false;
+    await naInloggen(user);
   } catch (error) {
     console.error(error);
-    showError('Inloggen mislukt. Controleer je gegevens.');
+    state.authBezig = false;
+    state.loginError = 'Inloggen is mislukt. Probeer het opnieuw.';
+    render();
   }
-});
+}
 
-// Verberg de inlogfout zodra er weer getypt wordt.
-root.addEventListener('input', (event) => {
-  if (event.target.closest('#login-form')) document.getElementById('login-error').hidden = true;
-});
+async function start() {
+  if (state.authUit) {
+    state.authBezig = false;
+    state.loginError = NIET_BESCHIKBAAR;
+    return render();
+  }
+  render(); // inlogscherm met "Bezig met inloggen…"
+  let user = null;
+  try {
+    user = await Auth.init();
+  } catch (error) {
+    console.error(error);
+    // MSAL kon niet starten: niemand doorlaten. Een mislukte of afgebroken login mag opnieuw.
+    if (error?.nietBeschikbaar) state.authUit = true;
+    state.loginError = state.authUit ? NIET_BESCHIKBAAR : 'Inloggen is mislukt. Probeer het opnieuw.';
+  }
+  state.authBezig = false;
+  await naInloggen(user);
+}
 
 // Relatieve tijden ("2 min geleden") ook bijwerken als verversen uit staat.
 setInterval(() => { if (state.user && !state.settings.autoRefresh) render(); }, 60000);
 
-render();
+start();
